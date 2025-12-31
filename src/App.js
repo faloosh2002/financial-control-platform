@@ -1,194 +1,309 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { PlusCircle, DollarSign, TrendingUp, TrendingDown, AlertCircle, CheckCircle, Target, Calculator, User, LogOut } from 'lucide-react';
+import { supabase } from './supabaseClient';
 
 const FinancialPlatform = () => {
   const [currentUser, setCurrentUser] = useState(null);
+  const [session, setSession] = useState(null);
   const [authMode, setAuthMode] = useState('login');
   const [loginForm, setLoginForm] = useState({ email: '', password: '' });
-  const [registerForm, setRegisterForm] = useState({ 
-    name: '', 
-    email: '', 
-    password: '', 
-    confirmPassword: '' 
+  const [registerForm, setRegisterForm] = useState({
+    name: '',
+    email: '',
+    password: '',
+    confirmPassword: ''
   });
-  
-  const [users, setUsers] = useState([
-    {
-      id: 1,
-      name: 'Demo User',
-      email: 'demo@example.com',
-      password: 'demo123',
-      data: {
-        monthlyMinIncome: 2000,
-        emergencyGoal: 6000,
-        currentEmergency: 500,
-        incomeEntries: [
-          { id: 1, date: '2024-08-15', amount: 800, source: 'Agency A' },
-          { id: 2, date: '2024-08-08', amount: 600, source: 'Agency B' }
-        ],
-        expenses: [
-          { id: 1, date: '2024-08-18', amount: 45, category: 'Food', description: 'Groceries', type: 'need' },
-          { id: 2, date: '2024-08-17', amount: 15, category: 'Transport', description: 'Bus fare', type: 'need' },
-          { id: 3, date: '2024-08-16', amount: 25, category: 'Entertainment', description: 'Movie', type: 'want' }
-        ],
-        debts: [
-          { id: 1, name: 'Credit Card', balance: 2500, minPayment: 75 },
-          { id: 2, name: 'Student Loan', balance: 8000, minPayment: 120 }
-        ]
-      }
-    }
-  ]);
+  const [loading, setLoading] = useState(true);
+  const [userData, setUserData] = useState({
+    monthlyMinIncome: 2000,
+    emergencyGoal: 6000,
+    currentEmergency: 0,
+    incomeEntries: [],
+    expenses: [],
+    debts: []
+  });
 
   const [activeTab, setActiveTab] = useState('dashboard');
-  const [newIncome, setNewIncome] = useState({ 
-    amount: '', 
-    source: '', 
-    date: new Date().toISOString().split('T')[0] 
+  const [newIncome, setNewIncome] = useState({
+    amount: '',
+    source: '',
+    date: new Date().toISOString().split('T')[0]
   });
-  const [newExpense, setNewExpense] = useState({ 
-    amount: '', 
-    category: 'Food', 
-    description: '', 
-    type: 'need', 
-    date: new Date().toISOString().split('T')[0] 
+  const [newExpense, setNewExpense] = useState({
+    amount: '',
+    category: 'Food',
+    description: '',
+    type: 'need',
+    date: new Date().toISOString().split('T')[0]
   });
   const [purchaseCheck, setPurchaseCheck] = useState({ amount: '', description: '' });
 
-  const getUserData = () => currentUser?.data || {};
-  
-  // Save to localStorage whenever users data changes
-  React.useEffect(() => {
-    localStorage.setItem('financialPlatformUsers', JSON.stringify(users));
-  }, [users]);
+  // Check active session on mount
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      if (session) {
+        loadUserData(session.user.id);
+      } else {
+        setLoading(false);
+      }
+    });
 
-  // Load from localStorage on startup
-  React.useEffect(() => {
-    const savedUsers = localStorage.getItem('financialPlatformUsers');
-    if (savedUsers) {
-      setUsers(JSON.parse(savedUsers));
-    }
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+      if (session) {
+        loadUserData(session.user.id);
+      } else {
+        setCurrentUser(null);
+        setLoading(false);
+      }
+    });
+
+    return () => subscription.unsubscribe();
   }, []);
 
-  const updateUserData = (updates) => {
-    if (!currentUser) return;
-    
-    const updatedUsers = users.map(user => 
-      user.id === currentUser.id 
-        ? { ...user, data: { ...user.data, ...updates } }
-        : user
-    );
-    setUsers(updatedUsers);
-    
-    const updatedCurrentUser = updatedUsers.find(u => u.id === currentUser.id);
-    setCurrentUser(updatedCurrentUser);
-  };
+  const loadUserData = async (userId) => {
+    try {
+      setLoading(true);
 
-  const handleLogin = () => {
-    const user = users.find(u => u.email === loginForm.email && u.password === loginForm.password);
-    if (user) {
-      setCurrentUser(user);
-      setLoginForm({ email: '', password: '' });
-    } else {
-      alert('Invalid credentials! Try demo@example.com / demo123');
+      // Load user profile
+      const { data: profile } = await supabase
+        .from('user_profiles')
+        .select('*')
+        .eq('id', userId)
+        .single();
+
+      // Load user settings
+      const { data: settings } = await supabase
+        .from('user_settings')
+        .select('*')
+        .eq('user_id', userId)
+        .single();
+
+      // Load income entries
+      const { data: incomeEntries } = await supabase
+        .from('income_entries')
+        .select('*')
+        .eq('user_id', userId)
+        .order('date', { ascending: false });
+
+      // Load expenses
+      const { data: expenses } = await supabase
+        .from('expenses')
+        .select('*')
+        .eq('user_id', userId)
+        .order('date', { ascending: false });
+
+      // Load debts
+      const { data: debts } = await supabase
+        .from('debts')
+        .select('*')
+        .eq('user_id', userId);
+
+      setCurrentUser({
+        id: userId,
+        name: profile?.name || 'User',
+        email: session?.user?.email
+      });
+
+      setUserData({
+        monthlyMinIncome: settings?.monthly_min_income || 2000,
+        emergencyGoal: settings?.emergency_goal || 6000,
+        currentEmergency: settings?.current_emergency || 0,
+        incomeEntries: incomeEntries || [],
+        expenses: expenses || [],
+        debts: debts || []
+      });
+    } catch (error) {
+      console.error('Error loading user data:', error);
+    } finally {
+      setLoading(false);
     }
   };
 
-  const handleRegister = () => {
+  const handleLogin = async () => {
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: loginForm.email,
+        password: loginForm.password,
+      });
+
+      if (error) throw error;
+
+      setLoginForm({ email: '', password: '' });
+    } catch (error) {
+      alert(error.message || 'Invalid credentials!');
+    }
+  };
+
+  const handleRegister = async () => {
     if (registerForm.password !== registerForm.confirmPassword) {
       alert('Passwords do not match!');
       return;
     }
-    
-    if (users.find(u => u.email === registerForm.email)) {
-      alert('Email already exists!');
-      return;
+
+    try {
+      const { data, error } = await supabase.auth.signUp({
+        email: registerForm.email,
+        password: registerForm.password,
+        options: {
+          data: {
+            name: registerForm.name,
+          }
+        }
+      });
+
+      if (error) throw error;
+
+      alert('Registration successful! Please check your email to confirm your account.');
+      setRegisterForm({ name: '', email: '', password: '', confirmPassword: '' });
+      setAuthMode('login');
+    } catch (error) {
+      alert(error.message || 'Registration failed!');
     }
-
-    const newUser = {
-      id: users.length + 1,
-      name: registerForm.name,
-      email: registerForm.email,
-      password: registerForm.password,
-      data: {
-        monthlyMinIncome: 2000,
-        emergencyGoal: 6000,
-        currentEmergency: 0,
-        incomeEntries: [],
-        expenses: [],
-        debts: []
-      }
-    };
-
-    setUsers([...users, newUser]);
-    setCurrentUser(newUser);
-    setRegisterForm({ name: '', email: '', password: '', confirmPassword: '' });
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
     setCurrentUser(null);
     setActiveTab('dashboard');
   };
 
-  const { 
-    monthlyMinIncome = 0, 
-    emergencyGoal = 0, 
-    currentEmergency = 0, 
-    incomeEntries = [], 
-    expenses = [], 
-    debts = [] 
-  } = getUserData();
+  const updateUserSettings = async (updates) => {
+    if (!session?.user?.id) return;
+
+    try {
+      const { error } = await supabase
+        .from('user_settings')
+        .update({
+          monthly_min_income: updates.monthlyMinIncome ?? userData.monthlyMinIncome,
+          emergency_goal: updates.emergencyGoal ?? userData.emergencyGoal,
+          current_emergency: updates.currentEmergency ?? userData.currentEmergency,
+          updated_at: new Date().toISOString()
+        })
+        .eq('user_id', session.user.id);
+
+      if (error) throw error;
+
+      setUserData(prev => ({ ...prev, ...updates }));
+    } catch (error) {
+      console.error('Error updating settings:', error);
+      alert('Failed to update settings');
+    }
+  };
+
+  const addIncome = async () => {
+    if (!newIncome.amount || !newIncome.source || !session?.user?.id) return;
+
+    try {
+      const { data, error } = await supabase
+        .from('income_entries')
+        .insert([{
+          user_id: session.user.id,
+          amount: parseFloat(newIncome.amount),
+          source: newIncome.source,
+          date: newIncome.date
+        }])
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      setUserData(prev => ({
+        ...prev,
+        incomeEntries: [data, ...prev.incomeEntries]
+      }));
+
+      setNewIncome({ amount: '', source: '', date: new Date().toISOString().split('T')[0] });
+    } catch (error) {
+      console.error('Error adding income:', error);
+      alert('Failed to add income');
+    }
+  };
+
+  const addExpense = async () => {
+    if (!newExpense.amount || !newExpense.description || !session?.user?.id) return;
+
+    try {
+      const { data, error } = await supabase
+        .from('expenses')
+        .insert([{
+          user_id: session.user.id,
+          amount: parseFloat(newExpense.amount),
+          category: newExpense.category,
+          description: newExpense.description,
+          type: newExpense.type,
+          date: newExpense.date
+        }])
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      setUserData(prev => ({
+        ...prev,
+        expenses: [data, ...prev.expenses]
+      }));
+
+      setNewExpense({
+        amount: '',
+        category: 'Food',
+        description: '',
+        type: 'need',
+        date: new Date().toISOString().split('T')[0]
+      });
+    } catch (error) {
+      console.error('Error adding expense:', error);
+      alert('Failed to add expense');
+    }
+  };
+
+  const {
+    monthlyMinIncome,
+    emergencyGoal,
+    currentEmergency,
+    incomeEntries,
+    expenses,
+    debts
+  } = userData;
 
   const totalMonthlyExpenses = expenses
     .filter(e => new Date(e.date) >= new Date(new Date().getFullYear(), new Date().getMonth(), 1))
-    .reduce((sum, e) => sum + e.amount, 0);
-    
+    .reduce((sum, e) => sum + parseFloat(e.amount), 0);
+
   const totalMonthlyIncome = incomeEntries
     .filter(e => new Date(e.date) >= new Date(new Date().getFullYear(), new Date().getMonth(), 1))
-    .reduce((sum, e) => sum + e.amount, 0);
-    
-  const minDebtPayments = debts.reduce((sum, d) => sum + d.minPayment, 0);
-  
+    .reduce((sum, e) => sum + parseFloat(e.amount), 0);
+
+  const minDebtPayments = debts.reduce((sum, d) => sum + parseFloat(d.min_payment), 0);
+
   const budgetNeeds = monthlyMinIncome * 0.5;
   const budgetWants = monthlyMinIncome * 0.3;
-  
+
   const needsSpent = expenses
     .filter(e => e.type === 'need' && new Date(e.date) >= new Date(new Date().getFullYear(), new Date().getMonth(), 1))
-    .reduce((sum, e) => sum + e.amount, 0);
-    
+    .reduce((sum, e) => sum + parseFloat(e.amount), 0);
+
   const wantsSpent = expenses
     .filter(e => e.type === 'want' && new Date(e.date) >= new Date(new Date().getFullYear(), new Date().getMonth(), 1))
-    .reduce((sum, e) => sum + e.amount, 0);
-
-  const addIncome = () => {
-    if (newIncome.amount && newIncome.source) {
-      const updatedIncomeEntries = [...incomeEntries, {
-        id: Date.now(),
-        ...newIncome,
-        amount: parseFloat(newIncome.amount)
-      }];
-      updateUserData({ incomeEntries: updatedIncomeEntries });
-      setNewIncome({ amount: '', source: '', date: new Date().toISOString().split('T')[0] });
-    }
-  };
-
-  const addExpense = () => {
-    if (newExpense.amount && newExpense.description) {
-      const updatedExpenses = [...expenses, {
-        id: Date.now(),
-        ...newExpense,
-        amount: parseFloat(newExpense.amount)
-      }];
-      updateUserData({ expenses: updatedExpenses });
-      setNewExpense({ amount: '', category: 'Food', description: '', type: 'need', date: new Date().toISOString().split('T')[0] });
-    }
-  };
+    .reduce((sum, e) => sum + parseFloat(e.amount), 0);
 
   const canAfford = (amount) => {
     const remainingBudget = monthlyMinIncome - totalMonthlyExpenses - minDebtPayments;
     return amount <= remainingBudget;
   };
 
-  if (!currentUser) {
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-blue-500 via-purple-600 to-pink-500 flex items-center justify-center">
+        <div className="text-white text-2xl font-bold">Loading...</div>
+      </div>
+    );
+  }
+
+  if (!session) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-blue-500 via-purple-600 to-pink-500 flex items-center justify-center p-4">
         <div className="bg-white rounded-2xl shadow-2xl overflow-hidden max-w-md w-full">
@@ -205,8 +320,8 @@ const FinancialPlatform = () => {
               <button
                 onClick={() => setAuthMode('login')}
                 className={`flex-1 py-2 px-4 rounded-md font-medium transition-colors ${
-                  authMode === 'login' 
-                    ? 'bg-white text-blue-600 shadow-sm' 
+                  authMode === 'login'
+                    ? 'bg-white text-blue-600 shadow-sm'
                     : 'text-gray-600'
                 }`}
               >
@@ -215,8 +330,8 @@ const FinancialPlatform = () => {
               <button
                 onClick={() => setAuthMode('register')}
                 className={`flex-1 py-2 px-4 rounded-md font-medium transition-colors ${
-                  authMode === 'register' 
-                    ? 'bg-white text-blue-600 shadow-sm' 
+                  authMode === 'register'
+                    ? 'bg-white text-blue-600 shadow-sm'
                     : 'text-gray-600'
                 }`}
               >
@@ -225,35 +340,28 @@ const FinancialPlatform = () => {
             </div>
 
             {authMode === 'login' && (
-              <div>
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-6">
-                  <p className="text-sm text-blue-800 font-medium">Demo Account:</p>
-                  <p className="text-sm text-blue-700">Email: demo@example.com</p>
-                  <p className="text-sm text-blue-700">Password: demo123</p>
-                </div>
-                
-                <div className="space-y-4">
-                  <input
-                    type="email"
-                    placeholder="Email address"
-                    value={loginForm.email}
-                    onChange={(e) => setLoginForm({...loginForm, email: e.target.value})}
-                    className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                  <input
-                    type="password"
-                    placeholder="Password"
-                    value={loginForm.password}
-                    onChange={(e) => setLoginForm({...loginForm, password: e.target.value})}
-                    className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                  <button
-                    onClick={handleLogin}
-                    className="w-full bg-gradient-to-r from-blue-500 to-purple-600 text-white py-3 rounded-lg font-medium hover:from-blue-600 hover:to-purple-700"
-                  >
-                    Sign In
-                  </button>
-                </div>
+              <div className="space-y-4">
+                <input
+                  type="email"
+                  placeholder="Email address"
+                  value={loginForm.email}
+                  onChange={(e) => setLoginForm({...loginForm, email: e.target.value})}
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <input
+                  type="password"
+                  placeholder="Password"
+                  value={loginForm.password}
+                  onChange={(e) => setLoginForm({...loginForm, password: e.target.value})}
+                  onKeyPress={(e) => e.key === 'Enter' && handleLogin()}
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <button
+                  onClick={handleLogin}
+                  className="w-full bg-gradient-to-r from-blue-500 to-purple-600 text-white py-3 rounded-lg font-medium hover:from-blue-600 hover:to-purple-700"
+                >
+                  Sign In
+                </button>
               </div>
             )}
 
@@ -285,6 +393,7 @@ const FinancialPlatform = () => {
                   placeholder="Confirm password"
                   value={registerForm.confirmPassword}
                   onChange={(e) => setRegisterForm({...registerForm, confirmPassword: e.target.value})}
+                  onKeyPress={(e) => e.key === 'Enter' && handleRegister()}
                   className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
                 <button
@@ -308,12 +417,12 @@ const FinancialPlatform = () => {
           <div className="flex justify-between items-center">
             <div>
               <h1 className="text-3xl font-bold">Financial Control Center</h1>
-              <p className="mt-2 opacity-90">Welcome back, {currentUser.name}!</p>
+              <p className="mt-2 opacity-90">Welcome back, {currentUser?.name}!</p>
             </div>
             <div className="flex items-center space-x-2">
               <div className="flex items-center bg-white bg-opacity-20 rounded-full px-3 py-2">
                 <User className="w-4 h-4 mr-2" />
-                <span className="text-sm font-medium">{currentUser.name}</span>
+                <span className="text-sm font-medium">{currentUser?.name}</span>
               </div>
               <button
                 onClick={handleLogout}
@@ -337,8 +446,8 @@ const FinancialPlatform = () => {
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
               className={`flex items-center px-6 py-3 font-medium ${
-                activeTab === tab.id 
-                  ? 'border-b-2 border-blue-500 text-blue-600 bg-blue-50' 
+                activeTab === tab.id
+                  ? 'border-b-2 border-blue-500 text-blue-600 bg-blue-50'
                   : 'text-gray-600 hover:text-gray-800 hover:bg-gray-50'
               }`}
             >
@@ -355,14 +464,14 @@ const FinancialPlatform = () => {
                 <h2 className="text-2xl font-bold text-red-800 mb-4">🚨 MONEY CONTROL STATUS</h2>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div className="text-center">
-                    <div className="text-3xl font-bold text-red-600">${monthlyMinIncome - totalMonthlyExpenses - minDebtPayments}</div>
+                    <div className="text-3xl font-bold text-red-600">${Math.round(monthlyMinIncome - totalMonthlyExpenses - minDebtPayments)}</div>
                     <div className="text-sm text-gray-600">Safe to spend this month</div>
                     <div className={`text-xs mt-1 ${monthlyMinIncome - totalMonthlyExpenses - minDebtPayments > 0 ? 'text-green-600' : 'text-red-600'}`}>
                       {monthlyMinIncome - totalMonthlyExpenses - minDebtPayments > 0 ? '✅ You have breathing room' : '❌ OVERSPENDING!'}
                     </div>
                   </div>
                   <div className="text-center">
-                    <div className="text-3xl font-bold text-orange-600">${Math.max(0, totalMonthlyExpenses - totalMonthlyIncome)}</div>
+                    <div className="text-3xl font-bold text-orange-600">${Math.max(0, Math.round(totalMonthlyExpenses - totalMonthlyIncome))}</div>
                     <div className="text-sm text-gray-600">Amount you are short this month</div>
                     <div className={`text-xs mt-1 ${totalMonthlyIncome >= totalMonthlyExpenses ? 'text-green-600' : 'text-red-600'}`}>
                       {totalMonthlyIncome >= totalMonthlyExpenses ? '✅ Income covers expenses' : '❌ SPENDING MORE THAN EARNING'}
@@ -385,12 +494,12 @@ const FinancialPlatform = () => {
                     <div className="flex items-center p-3 bg-red-100 rounded-lg">
                       <AlertCircle className="w-6 h-6 text-red-500 mr-3 flex-shrink-0" />
                       <div>
-                        <div className="font-bold text-red-800">STOP SPENDING - You are ${totalMonthlyExpenses - totalMonthlyIncome} over budget</div>
+                        <div className="font-bold text-red-800">STOP SPENDING - You are ${Math.round(totalMonthlyExpenses - totalMonthlyIncome)} over budget</div>
                         <div className="text-sm text-red-600">Cut ${Math.ceil((totalMonthlyExpenses - totalMonthlyIncome) / 7)} per day to break even</div>
                       </div>
                     </div>
                   )}
-                  
+
                   {currentEmergency < monthlyMinIncome * 0.5 && (
                     <div className="flex items-center p-3 bg-orange-100 rounded-lg">
                       <Target className="w-6 h-6 text-orange-500 mr-3 flex-shrink-0" />
@@ -400,7 +509,7 @@ const FinancialPlatform = () => {
                       </div>
                     </div>
                   )}
-                  
+
                   {needsSpent > budgetNeeds && (
                     <div className="flex items-center p-3 bg-red-100 rounded-lg">
                       <TrendingDown className="w-6 h-6 text-red-500 mr-3 flex-shrink-0" />
@@ -410,7 +519,7 @@ const FinancialPlatform = () => {
                       </div>
                     </div>
                   )}
-                  
+
                   {wantsSpent > budgetWants && (
                     <div className="flex items-center p-3 bg-yellow-100 rounded-lg">
                       <TrendingDown className="w-6 h-6 text-yellow-500 mr-3 flex-shrink-0" />
@@ -420,7 +529,7 @@ const FinancialPlatform = () => {
                       </div>
                     </div>
                   )}
-                  
+
                   {totalMonthlyExpenses <= totalMonthlyIncome && currentEmergency >= monthlyMinIncome * 0.5 && needsSpent <= budgetNeeds && wantsSpent <= budgetWants && (
                     <div className="flex items-center p-3 bg-green-100 rounded-lg">
                       <CheckCircle className="w-6 h-6 text-green-500 mr-3 flex-shrink-0" />
@@ -440,8 +549,8 @@ const FinancialPlatform = () => {
                     <div className="text-3xl font-bold">${Math.round((budgetWants - wantsSpent) / 30)}</div>
                     <div className="text-sm opacity-90">Safe to spend per day on WANTS</div>
                     <div className="text-xs opacity-75 mt-1">
-                      {Math.round((budgetWants - wantsSpent) / 30) <= 0 
-                        ? 'NO MORE WANTS THIS MONTH!' 
+                      {Math.round((budgetWants - wantsSpent) / 30) <= 0
+                        ? 'NO MORE WANTS THIS MONTH!'
                         : 'Entertainment, shopping, dining out'}
                     </div>
                   </div>
@@ -507,7 +616,7 @@ const FinancialPlatform = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {incomeEntries.slice(-10).reverse().map(income => (
+                      {incomeEntries.slice(0, 10).map(income => (
                         <tr key={income.id} className="border-b">
                           <td className="py-2">{income.date}</td>
                           <td className="py-2">{income.source}</td>
@@ -592,15 +701,15 @@ const FinancialPlatform = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {expenses.slice(-10).reverse().map(expense => (
+                      {expenses.slice(0, 10).map(expense => (
                         <tr key={expense.id} className="border-b">
                           <td className="py-2">{expense.date}</td>
                           <td className="py-2">{expense.category}</td>
                           <td className="py-2">{expense.description}</td>
                           <td className="py-2">
                             <span className={`px-2 py-1 rounded-full text-xs ${
-                              expense.type === 'need' 
-                                ? 'bg-green-100 text-green-800' 
+                              expense.type === 'need'
+                                ? 'bg-green-100 text-green-800'
                                 : 'bg-blue-100 text-blue-800'
                             }`}>
                               {expense.type}
@@ -621,7 +730,7 @@ const FinancialPlatform = () => {
               <div className="bg-white p-6 rounded-lg border">
                 <h3 className="text-xl font-bold mb-4">💡 Can I Afford This?</h3>
                 <p className="text-gray-600 mb-4">Enter a potential purchase to see if it fits your budget</p>
-                
+
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
                   <input
                     type="number"
@@ -641,8 +750,8 @@ const FinancialPlatform = () => {
 
                 {purchaseCheck.amount && (
                   <div className={`p-4 rounded-lg ${
-                    canAfford(parseFloat(purchaseCheck.amount)) 
-                      ? 'bg-green-50 border border-green-200' 
+                    canAfford(parseFloat(purchaseCheck.amount))
+                      ? 'bg-green-50 border border-green-200'
                       : 'bg-red-50 border border-red-200'
                   }`}>
                     <div className="flex items-center mb-3">
@@ -654,18 +763,18 @@ const FinancialPlatform = () => {
                       <h4 className={`font-bold ${
                         canAfford(parseFloat(purchaseCheck.amount)) ? 'text-green-800' : 'text-red-800'
                       }`}>
-                        {canAfford(parseFloat(purchaseCheck.amount)) 
-                          ? '✅ You can afford this!' 
+                        {canAfford(parseFloat(purchaseCheck.amount))
+                          ? '✅ You can afford this!'
                           : '❌ This might strain your budget'
                         }
                       </h4>
                     </div>
-                    
+
                     <div className="space-y-2 text-sm">
-                      <p><strong>Available after essentials:</strong> ${monthlyMinIncome - totalMonthlyExpenses - minDebtPayments}</p>
+                      <p><strong>Available after essentials:</strong> ${Math.round(monthlyMinIncome - totalMonthlyExpenses - minDebtPayments)}</p>
                       <p><strong>This purchase:</strong> ${purchaseCheck.amount}</p>
-                      <p><strong>Remaining after purchase:</strong> ${monthlyMinIncome - totalMonthlyExpenses - minDebtPayments - parseFloat(purchaseCheck.amount)}</p>
-                      
+                      <p><strong>Remaining after purchase:</strong> ${Math.round(monthlyMinIncome - totalMonthlyExpenses - minDebtPayments - parseFloat(purchaseCheck.amount))}</p>
+
                       {!canAfford(parseFloat(purchaseCheck.amount)) && (
                         <div className="mt-4 p-3 bg-yellow-50 border-l-4 border-yellow-400">
                           <p className="text-yellow-800"><strong>💡 Consider:</strong></p>
@@ -692,11 +801,11 @@ const FinancialPlatform = () => {
                     <input
                       type="number"
                       value={monthlyMinIncome}
-                      onChange={(e) => updateUserData({ monthlyMinIncome: parseFloat(e.target.value) || 0 })}
+                      onChange={(e) => updateUserSettings({ monthlyMinIncome: parseFloat(e.target.value) || 0 })}
                       className="border rounded-lg px-4 py-2 w-full focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
-                  
+
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
                       Emergency Fund Goal
@@ -704,11 +813,11 @@ const FinancialPlatform = () => {
                     <input
                       type="number"
                       value={emergencyGoal}
-                      onChange={(e) => updateUserData({ emergencyGoal: parseFloat(e.target.value) || 0 })}
+                      onChange={(e) => updateUserSettings({ emergencyGoal: parseFloat(e.target.value) || 0 })}
                       className="border rounded-lg px-4 py-2 w-full focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
-                  
+
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
                       Current Emergency Fund
@@ -716,7 +825,7 @@ const FinancialPlatform = () => {
                     <input
                       type="number"
                       value={currentEmergency}
-                      onChange={(e) => updateUserData({ currentEmergency: parseFloat(e.target.value) || 0 })}
+                      onChange={(e) => updateUserSettings({ currentEmergency: parseFloat(e.target.value) || 0 })}
                       className="border rounded-lg px-4 py-2 w-full focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
@@ -731,4 +840,3 @@ const FinancialPlatform = () => {
 };
 
 export default FinancialPlatform;
-commit message: Add main app component
